@@ -49,6 +49,80 @@ type Config struct {
 	NoTechScan   bool // Disable tech scan (override when --enable-ai)
 	NoASNScan    bool // Disable ASN scan (override when --enable-ai)
 	NoVHostScan  bool // Disable vhost scan (override when --enable-ai)
+
+	// v2: profile + per-module overrides loaded from config file or CLI.
+	// Profile is the named profile to apply before CLI flags. Empty = none.
+	Profile string
+
+	// ConfigFile is the path to an optional YAML config file. Empty = search
+	// standard locations, then fall through to CLI defaults + profile only.
+	ConfigFile string
+
+	// ModuleSettings is a flat map of module-name → enabled. Populated from
+	// YAML ("modules:" section) and CLI (--enable/--disable flags if added).
+	// Consumed by ConfigView.ModuleEnabled. Empty means "honor each module's
+	// DefaultEnabled()".
+	ModuleSettings map[string]bool
+
+	// UsePipeline opts into the v2 event-driven pipeline. When false (default
+	// during F0.6 migration) the legacy scanner.Run is used. Once F0.7
+	// parity is verified this becomes true by default.
+	UsePipeline bool
+
+	// Live toggles the Fase 4 LivePrinter that streams colorized scan
+	// events to the terminal alongside (or instead of) the final report.
+	Live bool
+	// LiveVerbosity controls how much the LivePrinter prints (0..2).
+	LiveVerbosity int
+
+	// MonitorInterval, when > 0, switches the CLI into asm-continuous mode:
+	// the scan runs on this interval and diffs against the previous
+	// snapshot, firing Webhook/Stdout alerts on meaningful changes.
+	MonitorInterval time.Duration
+	// MonitorWebhook is a POST target for diff reports in monitor mode.
+	MonitorWebhook string
+
+	// AIProfile is the named AI tier (lean/balanced/heavy). When set, it
+	// applies FastModel+DeepModel defaults before CLI overrides kick in.
+	// Empty string = use whatever AIFastModel/AIDeepModel resolve to via
+	// CLI flags + YAML.
+	AIProfile string
+
+	// AIVerbose toggles detailed logging of every Ollama query: model,
+	// prompt size, response size, duration, triage decisions. Writes to
+	// stderr so stdout (JSON / silent modes) stays clean.
+	AIVerbose bool
+
+	// AutoPullModels controls whether god-eye auto-downloads missing
+	// Ollama models at startup when --enable-ai is set. Defaults to true
+	// — flip to false if you want scan failures instead of silent pulls.
+	AutoPullModels bool
+
+	// Wizard forces the interactive setup flow even when -d is present,
+	// so users can preview/tweak defaults. When -d is absent and stdin
+	// is a TTY, the wizard auto-starts without this flag.
+	Wizard bool
+
+	// NucleiScan opts into the Nuclei-format template executor. Templates
+	// are loaded from NucleiTemplates (or ~/nuclei-templates as fallback,
+	// with auto-download of the official ZIP into ~/.god-eye/nuclei-templates
+	// when NucleiAutoDownload is true and no local dir is present).
+	NucleiScan bool
+	// NucleiTemplates is an optional override for the template directory.
+	NucleiTemplates string
+	// NucleiAutoDownload controls whether god-eye auto-fetches the
+	// official nuclei-templates ZIP on first use. Defaults to true.
+	NucleiAutoDownload bool
+
+	// Proxy routes every outbound HTTP request (passive sources, probes,
+	// Nuclei, Ollama-if-remote) through the given URL. Supports:
+	//   http://host:port      - HTTP CONNECT proxy (Burp, ZAP, mitmproxy)
+	//   https://host:port     - HTTPS CONNECT proxy
+	//   socks5://host:port    - SOCKS5 with local DNS
+	//   socks5h://host:port   - SOCKS5 with proxy-side DNS (Tor convention)
+	// Basic auth is honoured: http://user:pass@host.
+	// Empty = no proxy (direct).
+	Proxy string
 }
 
 // Stats holds scan statistics
