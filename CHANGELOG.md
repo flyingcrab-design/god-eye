@@ -7,9 +7,9 @@ Versioning follows [SemVer](https://semver.org/) — major bumps mean breaking C
 
 ---
 
-## [v2.0.0-rc1] — 2026-04-18
+## [v2.0.0] — 2026-04-18
 
-The first full rewrite since v0.1. This is a **new shape of tool**, not a patch. Promoted to `v2.0.0` after ~1 week of RC bake-in barring showstoppers.
+The first full rewrite since v0.1. This is a **new shape of tool**, not a patch.
 
 ### ✨ Added
 
