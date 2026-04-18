@@ -38,11 +38,21 @@ go.work.sum
 *.txt
 /results/
 /output/
+# Scan artifacts anywhere in the tree (defence in depth)
+gods-eye-*.json
+gods-eye-*.stderr
+scan-*.json
+scan-*.csv
+report-*.json
+findings-*.json
 
 # Sensitive files
 secrets.yaml
 config.local.yaml
 .env.*
+god-eye.yaml
+.god-eye.yaml
+/.god-eye/
 
 # Logs
 *.log
@@ -51,3 +61,15 @@ config.local.yaml
 # OS files
 .DS_Store
 Thumbs.db
+
+# Editor / IDE / AI-agent local state
+.idea/
+.vscode/
+# Claude Code working notes — intentionally NOT public
+CLAUDE.md
+.claude/
+.cursor/
+.cursorrules
+
+# Benchmark captures with potentially sensitive output
+BENCHMARK-SCANME.local.md
