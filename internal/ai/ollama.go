@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 )
@@ -12,10 +14,27 @@ import (
 // OllamaClient handles communication with local Ollama instance
 type OllamaClient struct {
 	BaseURL     string
-	FastModel   string // deepseek-r1:1.5b for quick triage
-	DeepModel   string // qwen2.5-coder:7b for deep analysis
+	FastModel   string // qwen3:1.7b for quick triage (lean default)
+	DeepModel   string // qwen2.5-coder:14b for deep analysis (lean default)
 	Timeout     time.Duration
 	EnableCascade bool
+
+	// Verbose controls whether every query is logged with timing + sizes.
+	// Writes to VerboseLogger or stderr when nil. Toggle via --ai-verbose.
+	Verbose       bool
+	VerboseLogger io.Writer
+}
+
+// logVerbose writes a single line to the verbose logger when Verbose is on.
+func (c *OllamaClient) logVerbose(format string, args ...interface{}) {
+	if !c.Verbose {
+		return
+	}
+	w := c.VerboseLogger
+	if w == nil {
+		w = os.Stderr
+	}
+	fmt.Fprintf(w, "[ai] "+format+"\n", args...)
 }
 
 // OllamaRequest represents the request payload for Ollama API
@@ -51,10 +70,10 @@ func NewOllamaClient(baseURL, fastModel, deepModel string, enableCascade bool) *
 		baseURL = "http://localhost:11434"
 	}
 	if fastModel == "" {
-		fastModel = "deepseek-r1:1.5b"
+		fastModel = "qwen3:1.7b"
 	}
 	if deepModel == "" {
-		deepModel = "qwen2.5-coder:7b"
+		deepModel = "qwen2.5-coder:14b"
 	}
 
 	return &OllamaClient{
@@ -351,6 +370,9 @@ Output only the REAL secrets in their original [Type] format, one per line. If n
 
 // query sends a request to Ollama API
 func (c *OllamaClient) query(model, prompt string, timeout time.Duration) (string, error) {
+	start := time.Now()
+	c.logVerbose("→ %s  prompt=%dB timeout=%s", model, len(prompt), timeout)
+
 	reqBody := OllamaRequest{
 		Model:  model,
 		Prompt: prompt,
@@ -373,20 +395,25 @@ func (c *OllamaClient) query(model, prompt string, timeout time.Duration) (strin
 		bytes.NewBuffer(jsonData),
 	)
 	if err != nil {
+		c.logVerbose("✘ %s  %s  error=%v", model, time.Since(start).Round(time.Millisecond), err)
 		return "", fmt.Errorf("ollama request failed: %v", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != 200 {
+		c.logVerbose("✘ %s  status=%d  %s", model, resp.StatusCode, time.Since(start).Round(time.Millisecond))
 		return "", fmt.Errorf("ollama returned status %d", resp.StatusCode)
 	}
 
 	var ollamaResp OllamaResponse
 	if err := json.NewDecoder(resp.Body).Decode(&ollamaResp); err != nil {
+		c.logVerbose("✘ %s  decode error=%v", model, err)
 		return "", fmt.Errorf("failed to decode response: %v", err)
 	}
 
-	return strings.TrimSpace(ollamaResp.Response), nil
+	out := strings.TrimSpace(ollamaResp.Response)
+	c.logVerbose("← %s  response=%dB  %s", model, len(out), time.Since(start).Round(time.Millisecond))
+	return out, nil
 }
 
 // parseFindings extracts findings by severity from AI response

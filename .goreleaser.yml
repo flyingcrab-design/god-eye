@@ -1,0 +1,114 @@
+# goreleaser config for God's Eye v2+
+# Docs: https://goreleaser.com/intro/
+#
+# Local dry-run:   goreleaser release --snapshot --clean --skip=publish
+# Full release:    triggered by a 'v*' tag push, handled by .github/workflows/release.yml
+
+version: 2
+
+project_name: god-eye
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: god-eye
+    main: ./cmd/god-eye
+    binary: god-eye
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    # Skip combinations that aren't worth shipping — windows/arm64 rarely used,
+    # Go users who need it can `go install`.
+    ignore:
+      - goos: windows
+        goarch: arm64
+
+archives:
+  - id: default
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_
+      {{- if eq .Os "darwin" }}macOS
+      {{- else if eq .Os "linux" }}Linux
+      {{- else if eq .Os "windows" }}Windows
+      {{- else }}{{ .Os }}{{ end }}_
+      {{- if eq .Arch "amd64" }}x86_64
+      {{- else if eq .Arch "arm64" }}arm64
+      {{- else }}{{ .Arch }}{{ end }}
+    format_overrides:
+      - goos: windows
+        format: zip
+    files:
+      - README.md
+      - CHANGELOG.md
+      - LICENSE
+      - SECURITY.md
+      - AI_SETUP.md
+
+checksum:
+  name_template: 'checksums.txt'
+  algorithm: sha256
+
+snapshot:
+  version_template: '{{ incpatch .Version }}-next'
+
+changelog:
+  # We curate the GitHub Release notes from CHANGELOG.md manually; goreleaser's
+  # auto-commit-log groupings add noise on top of that.
+  disable: true
+
+release:
+  github:
+    owner: Vyntral
+    name: god-eye
+  # Release Candidates (v2.0.0-rc1, rc2...) are pre-releases. Final v2.0.0
+  # is not. goreleaser detects '-rc', '-beta', '-alpha' suffixes automatically.
+  prerelease: auto
+  draft: false
+  name_template: "God's Eye {{ .Tag }}"
+  header: |
+    ## God's Eye `{{ .Tag }}`
+
+    AI-powered attack-surface discovery & offensive security — single Go binary, terminal-only, zero cloud.
+
+    **Full changelog**: see [CHANGELOG.md](https://github.com/Vyntral/god-eye/blob/main/CHANGELOG.md).
+
+  footer: |
+    ---
+
+    ### Install
+
+    Grab the binary for your platform from the assets below, or build from source:
+
+    ```bash
+    git clone https://github.com/Vyntral/god-eye && cd god-eye
+    go build -o god-eye ./cmd/god-eye
+    ./god-eye
+    ```
+
+    ### Verify checksums
+
+    ```bash
+    sha256sum -c checksums.txt
+    ```
+
+    ### First run
+
+    Zero flags launches the interactive wizard — picks your AI tier, downloads Ollama models, validates your target, runs the scan with live event stream.
+
+    ```bash
+    ./god-eye
+    ```
+
+    Full walkthrough: [README.md](https://github.com/Vyntral/god-eye/blob/main/README.md) · 14 recipes in [EXAMPLES.md](https://github.com/Vyntral/god-eye/blob/main/EXAMPLES.md).

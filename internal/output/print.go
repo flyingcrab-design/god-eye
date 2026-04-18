@@ -50,11 +50,10 @@ func PrintBanner() {
 	fmt.Println(BoldWhite("   ╚██████╔╝╚██████╔╝██████╔╝") + BoldGreen("███████║") + BoldWhite("   ███████╗   ██║   ███████╗"))
 	fmt.Println(BoldWhite("    ╚═════╝  ╚═════╝ ╚═════╝ ") + BoldGreen("╚══════╝") + BoldWhite("   ╚══════╝   ╚═╝   ╚══════╝"))
 	fmt.Println()
-	fmt.Printf("        %s  %s\n", BoldGreen("⚡"), Dim("AI-powered attack surface discovery & security analysis"))
-	fmt.Printf("        %s %s  %s %s  %s %s\n",
-		Dim("Version:"), BoldGreen("0.1"),
-		Dim("By:"), White("github.com/Vyntral"),
-		Dim("For:"), Yellow("github.com/Orizon-eu"))
+	fmt.Printf("        %s  %s\n", BoldGreen("⚡"), Dim("AI-powered attack surface discovery & offensive security analysis"))
+	fmt.Printf("        %s %s  %s %s\n",
+		Dim("Version:"), BoldGreen("2.0.0-rc1"),
+		Dim("By:"), White("github.com/Vyntral"))
 	fmt.Println()
 }
 

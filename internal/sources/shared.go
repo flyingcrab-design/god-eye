@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"god-eye/internal/proxyconf"
 )
 
 // Shared HTTP clients - singleton pattern
@@ -48,6 +50,65 @@ var (
 func init() {
 	initClients()
 	initRegex()
+}
+
+// SetProxy configures outbound proxy for every shared HTTP client used
+// by passive sources. Must be called BEFORE any Fetch* source function
+// runs (init runs on package import, so main.go calls this after flag
+// parsing but before pipeline start, which triggers a re-init via
+// ReinitClients).
+func SetProxy(u string) error {
+	if err := proxyconf.Validate(u); err != nil {
+		return err
+	}
+	proxyMu.Lock()
+	proxyURL = u
+	proxyMu.Unlock()
+	// Rebuild transports to pick up the new proxy.
+	reinitClients()
+	return nil
+}
+
+var (
+	proxyURL string
+	proxyMu  sync.RWMutex
+)
+
+// reinitClients rebuilds the shared transport and clients. Safe to call
+// multiple times; in practice only called from SetProxy after startup.
+func reinitClients() {
+	proxyMu.RLock()
+	cfgProxy := proxyURL
+	proxyMu.RUnlock()
+
+	baseDialer := &net.Dialer{
+		Timeout:   10 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+	dialCtx, err := proxyconf.BuildDialer(cfgProxy, baseDialer)
+	if err != nil {
+		dialCtx = baseDialer.DialContext
+	}
+	proxyFunc, _ := proxyconf.BuildProxyFunc(cfgProxy)
+
+	sharedTransport = &http.Transport{
+		DialContext:         dialCtx,
+		Proxy:               proxyFunc,
+		MaxIdleConns:        100,
+		MaxIdleConnsPerHost: 10,
+		MaxConnsPerHost:     20,
+		IdleConnTimeout:     90 * time.Second,
+		TLSHandshakeTimeout: 10 * time.Second,
+		TLSClientConfig: &tls.Config{
+			MinVersion: tls.VersionTLS12,
+		},
+		ForceAttemptHTTP2:     true,
+		ExpectContinueTimeout: 1 * time.Second,
+	}
+
+	FastClient = &http.Client{Transport: sharedTransport, Timeout: 10 * time.Second}
+	StandardClient = &http.Client{Transport: sharedTransport, Timeout: 15 * time.Second}
+	SlowClient = &http.Client{Transport: sharedTransport, Timeout: 120 * time.Second}
 }
 
 func initClients() {

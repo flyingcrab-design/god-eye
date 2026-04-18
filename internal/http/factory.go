@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"god-eye/internal/proxyconf"
 )
 
 // ClientFactory manages shared HTTP clients with connection pooling
@@ -26,7 +28,39 @@ type ClientFactory struct {
 var (
 	factory     *ClientFactory
 	factoryOnce sync.Once
+
+	// proxyURL captures the most recent SetProxy() value, read at factory
+	// construction time. Callers MUST invoke SetProxy BEFORE any code path
+	// that triggers GetFactory — otherwise the factory is built with a
+	// direct dialer and subsequent proxy changes won't be picked up.
+	//
+	// In main.go this is safe: we call SetProxy right after flag parsing,
+	// before any module starts.
+	proxyURL   string
+	proxyMu    sync.RWMutex
 )
+
+// SetProxy configures the outbound proxy for every HTTP client the
+// factory hands out. Must be called BEFORE GetFactory() / any module
+// uses a shared client. Supported schemes: http, https, socks5, socks5h.
+// Empty string disables proxying.
+func SetProxy(u string) error {
+	if err := proxyconf.Validate(u); err != nil {
+		return err
+	}
+	proxyMu.Lock()
+	proxyURL = u
+	proxyMu.Unlock()
+	return nil
+}
+
+// CurrentProxy returns the currently-configured proxy URL, or empty when
+// none. Useful for status/debug output.
+func CurrentProxy() string {
+	proxyMu.RLock()
+	defer proxyMu.RUnlock()
+	return proxyURL
+}
 
 // GetFactory returns the singleton client factory
 func GetFactory() *ClientFactory {
@@ -37,12 +71,26 @@ func GetFactory() *ClientFactory {
 }
 
 func newClientFactory() *ClientFactory {
+	proxyMu.RLock()
+	cfgProxy := proxyURL
+	proxyMu.RUnlock()
+
+	baseDialer := &net.Dialer{
+		Timeout:   10 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+	dialCtx, err := proxyconf.BuildDialer(cfgProxy, baseDialer)
+	if err != nil {
+		// Bad proxy URL at this point is a programming error (we validated
+		// in SetProxy). Fall back to direct rather than crashing.
+		dialCtx = baseDialer.DialContext
+	}
+	proxyFunc, _ := proxyconf.BuildProxyFunc(cfgProxy)
+
 	// Secure transport with TLS verification
 	secureTransport := &http.Transport{
-		DialContext: (&net.Dialer{
-			Timeout:   10 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}).DialContext,
+		DialContext:         dialCtx,
+		Proxy:               proxyFunc,
 		MaxIdleConns:        200,
 		MaxIdleConnsPerHost: 20,
 		MaxConnsPerHost:     50,
@@ -57,10 +105,8 @@ func newClientFactory() *ClientFactory {
 
 	// Insecure transport (for scanning targets with invalid certs)
 	insecureTransport := &http.Transport{
-		DialContext: (&net.Dialer{
-			Timeout:   10 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}).DialContext,
+		DialContext:         dialCtx,
+		Proxy:               proxyFunc,
 		MaxIdleConns:        200,
 		MaxIdleConnsPerHost: 20,
 		MaxConnsPerHost:     50,
