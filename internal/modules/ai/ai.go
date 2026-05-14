@@ -62,7 +62,7 @@ type aiModule struct {
 func Register() { module.Register(&aiModule{}) }
 
 func (*aiModule) Name() string                   { return ModuleName }
-func (*aiModule) Phase() module.Phase            { return module.PhaseAnalysis }
+func (*aiModule) Phase() module.Phase            { return module.PhaseReporting }
 func (*aiModule) Consumes() []eventbus.EventType {
 	return []eventbus.EventType{
 		eventbus.EventTechDetected,
