@@ -365,10 +365,7 @@ Examples:
 		Args: cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			analyzeCfg.StatePath = args[0]
-			analyzeCfg.AIURL = "http://localhost:11434"
-			if cfg.AIUrl != "" {
-				analyzeCfg.AIURL = cfg.AIUrl
-			}
+			analyzeCfg.AIURL = cfg.AIUrl
 			analyzeCfg.Timeout = cfg.Timeout
 			// Parse model configs from flags
 			if len(deepModels) > 0 {
