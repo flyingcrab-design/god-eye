@@ -143,7 +143,7 @@ func AnalyzeJSFiles(subdomain string, client *http.Client) ([]string, []string) 
 			semaphore <- struct{}{}
 			defer func() { <-semaphore }()
 
-			fileSecrets := analyzeJSContent(url, client)
+			fileSecrets := analyzeJSContent(url, subdomain, client)
 
 			mu.Lock()
 			jsFiles = append(jsFiles, url)
@@ -169,7 +169,7 @@ func AnalyzeJSFiles(subdomain string, client *http.Client) ([]string, []string) 
 }
 
 // analyzeJSContent downloads and analyzes a JS file for secrets
-func analyzeJSContent(jsURL string, client *http.Client) []string {
+func analyzeJSContent(jsURL string, subdomain string, client *http.Client) []string {
 	var secrets []string
 
 	resp, err := client.Get(jsURL)
@@ -189,6 +189,14 @@ func analyzeJSContent(jsURL string, client *http.Client) []string {
 	}
 
 	content := string(body)
+
+	// Save to global JS cache if enabled (only during live scans)
+	if DefaultCache != nil {
+		cachePath, _, err := DefaultCache.Save(jsURL, subdomain, body)
+		if err == nil && cachePath != "" {
+			// silently cached
+		}
+	}
 
 	// Skip minified files that are too large without meaningful content
 	if len(content) > 500000 && !containsInterestingPatterns(content) {

@@ -20,6 +20,7 @@ import (
 	gohttp "god-eye/internal/http"
 	"god-eye/internal/proxyconf"
 	"god-eye/internal/scanner"
+	"god-eye/internal/scan"
 	"god-eye/internal/scheduler"
 	"god-eye/internal/sources"
 	"god-eye/internal/store"
@@ -229,6 +230,7 @@ Examples:
 	rootCmd.Flags().BoolVar(&cfg.Recursive, "recursive", false, "Enable recursive subdomain discovery with pattern learning")
 	rootCmd.Flags().IntVar(&cfg.RecursiveDepth, "recursive-depth", 3, "Maximum recursion depth (1-5)")
 	rootCmd.Flags().BoolVar(&cfg.NoRecursive, "no-recursive", false, "Disable recursive discovery (when using --enable-ai)")
+	rootCmd.PersistentFlags().StringVar(&cfg.SaveState, "save-state", "", "Save full scan state to this path for later AI re-analysis (includes JS file cache)")
 
 	// Advanced feature flags (all enabled by default with --enable-ai)
 	rootCmd.Flags().BoolVar(&cfg.CloudScan, "cloud-scan", false, "Enable cloud asset discovery (S3, GCS, Azure)")
@@ -339,6 +341,167 @@ layer executes when --nuclei is on.`,
 	}
 	rootCmd.AddCommand(nucleiUpdateCmd)
 
+	// analyze subcommand: AI-only replay on saved scan state
+	analyzeCfg := scan.AnalyzeConfig{}
+	var deepModels []string
+	analyzeCmd := &cobra.Command{
+		Use:   "analyze <state-file> [flags]",
+		Short: "Run AI analysis on a saved scan state",
+		Long: `Load a previously saved scan state file and run AI-powered analysis
+(CVE correlation, secret validation, HTTP analysis, JS analysis, anomaly detection)
+against one or more Ollama models.
+
+Models can be specified with --deep flag. Repeat --deep for
+multi-model comparison with --compare.
+
+Examples:
+  god-eye analyze /tmp/example.state --deep qwen3.5:122b
+  god-eye analyze /tmp/example.state --deep qwen3.5:122b --deep llama3.3:70b --compare
+  god-eye analyze /tmp/example.state --deep qwen3.5:122b --cascade=false
+  god-eye analyze /tmp/example.state --cve-only
+  god-eye analyze /tmp/example.state --js-only`,
+		Args: cobra.ExactArgs(1),
+		Run: func(cmd *cobra.Command, args []string) {
+			analyzeCfg.StatePath = args[0]
+			analyzeCfg.AIURL = "http://localhost:11434"
+			if cfg.AIUrl != "" {
+				analyzeCfg.AIURL = cfg.AIUrl
+			}
+			analyzeCfg.Timeout = cfg.Timeout
+			// Parse model configs from flags
+			if len(deepModels) > 0 {
+				for _, dm := range deepModels {
+					analyzeCfg.ModelConfigs = append(analyzeCfg.ModelConfigs, scan.ModelConfig{
+						FastModel: analyzeCfg.FastModel,
+						DeepModel: dm,
+						Cascade:   analyzeCfg.Cascade,
+					})
+				}
+			} else {
+				if !cmd.Flags().Changed("deep") {
+					analyzeCfg.DeepModel = cfg.AIDeepModel
+				}
+			}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			sigCh := make(chan os.Signal, 1)
+			signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+			go func() {
+				<-sigCh
+				fmt.Println()
+				fmt.Println(output.Yellow("⚠  Interrupted"))
+				cancel()
+			}()
+
+			st, err := scan.RunAnalyze(ctx, analyzeCfg)
+			if err != nil {
+				fmt.Println(output.Red("[-]"), "analyze:", err)
+				os.Exit(1)
+			}
+
+			// Output via standard pipeline
+			hosts := st.All(ctx)
+			if len(hosts) == 0 {
+				fmt.Println(output.Yellow("⚠  No hosts loaded from state file"))
+				return
+			}
+
+			// Print summary to stderr
+			totalCVEs := 0
+			totalSecrets := 0
+			totalAIFindings := 0
+			for _, h := range hosts {
+				totalCVEs += len(h.CVEs)
+				totalSecrets += len(h.Secrets)
+				totalAIFindings += len(h.AIFindings)
+			}
+			fmt.Fprintf(os.Stderr, "\n%s Analysis complete: %d hosts, %d CVEs, %d secrets, %d AI findings\n",
+				output.Green("✓"), len(hosts), totalCVEs, totalSecrets, totalAIFindings)
+		},
+	}
+	analyzeCmd.Flags().StringArrayVar(&deepModels, "deep", nil, "Deep analysis model (Ollama tag). Repeatable for comparison.")
+	analyzeCmd.Flags().StringVar(&analyzeCfg.FastModel, "fast", "qwen3:1.7b", "Fast triage model (Ollama tag)")
+	analyzeCmd.Flags().BoolVar(&analyzeCfg.Cascade, "cascade", true, "Use cascade (fast triage + deep analysis)")
+	analyzeCmd.Flags().BoolVar(&analyzeCfg.AIVerbose, "ai-verbose", false, "Verbose AI logging")
+	analyzeCmd.Flags().BoolVar(&analyzeCfg.AutoPull, "ai-auto-pull", true, "Auto-download missing models")
+	analyzeCmd.Flags().StringVar(&cfg.AIUrl, "ai-url", "http://localhost:11434", "Ollama API URL")
+	analyzeCmd.Flags().BoolVar(&analyzeCfg.Compare, "compare", false, "Output unified comparison report for multi-model runs")
+	analyzeCmd.Flags().BoolVar(&analyzeCfg.JSOnly, "js-only", false, "Only analyze JavaScript files")
+	analyzeCmd.Flags().BoolVar(&analyzeCfg.CVEOnly, "cve-only", false, "Only run CVE correlation")
+	analyzeCmd.Flags().BoolVar(&analyzeCfg.JSONOutput, "json", false, "Output results as JSON")
+	analyzeCmd.Flags().StringVarP(&analyzeCfg.OutputFile, "output", "o", "", "Output file path")
+	analyzeCmd.Flags().IntVarP(&cfg.Timeout, "timeout", "t", 60, "AI query timeout in seconds")
+	analyzeCmd.Flags().BoolVarP(&cfg.Verbose, "verbose", "v", false, "Verbose output")
+	rootCmd.AddCommand(analyzeCmd)
+
+	// enum subcommand: enumeration-only scan, no AI analysis.
+	// Shares config with root command — all enumeration flags (--no-brute,
+	// --no-probe, --save-state, etc.) are inherited from the parent.
+	enumCmd := &cobra.Command{
+		Use:   "enum -d <domain> [flags]",
+		Short: "Enumeration-only scan without AI analysis",
+		Long: `Run the full enumeration pipeline (passive sources, DNS brute-force,
+HTTP probing, tech fingerprinting, JS discovery) without AI analysis.
+Results can be saved with --save-state for later replay via 'god-eye analyze'.
+
+Enumeration-only scans are faster than full AI scans and produce state
+files that can be analyzed offline or with different models.
+
+Examples:
+  god-eye enum -d target.com --save-state /tmp/state
+  god-eye enum -d target.com --no-brute --no-probe --save-state /tmp/state
+  god-eye enum -d target.com --stealth moderate -s --save-state /tmp/state`,
+		Run: func(cmd *cobra.Command, args []string) {
+			if cfg.Domain == "" {
+				fmt.Println(output.Red("[-]"), "Domain is required. Use -d flag.")
+				cmd.Help()
+				os.Exit(1)
+			}
+
+			// Force AI off for enum-only scans
+			cfg.EnableAI = false
+			cfg.AIProfile = ""
+
+			// Validate and sanitize inputs (subset of root validation)
+			cfg.Domain = validator.SanitizeDomain(cfg.Domain)
+			domainValidator := validator.DefaultDomainValidator()
+			if err := domainValidator.ValidateDomain(cfg.Domain); err != nil {
+				fmt.Println(output.Red("[-]"), "Invalid domain:", err.Error())
+				os.Exit(1)
+			}
+
+			// Force pipeline mode (legacy scanner.Run doesn't support --save-state)
+			cfg.UsePipeline = true
+
+			runPipeline(cfg)
+		},
+	}
+	enumCmd.Flags().StringVarP(&cfg.Domain, "domain", "d", "", "Target domain to enumerate")
+	enumCmd.Flags().BoolVarP(&cfg.Silent, "silent", "s", false, "Silent mode (only subdomains)")
+	enumCmd.Flags().BoolVarP(&cfg.Verbose, "verbose", "v", false, "Verbose mode (show errors)")
+	enumCmd.Flags().BoolVar(&cfg.NoBrute, "no-brute", false, "Disable DNS brute-force")
+	enumCmd.Flags().BoolVar(&cfg.NoProbe, "no-probe", false, "Disable HTTP probing")
+	enumCmd.Flags().BoolVar(&cfg.NoPorts, "no-ports", false, "Disable port scanning")
+	enumCmd.Flags().BoolVar(&cfg.NoRecursive, "no-recursive", false, "Disable recursive discovery")
+	enumCmd.Flags().BoolVar(&cfg.NoTakeover, "no-takeover", false, "Disable takeover detection")
+	enumCmd.Flags().BoolVar(&cfg.JsonOutput, "json", false, "Output results as JSON to stdout")
+	enumCmd.Flags().StringVarP(&cfg.Output, "output", "o", "", "Output file path")
+	enumCmd.Flags().StringVarP(&cfg.Format, "format", "f", "txt", "Output format (txt, json, csv)")
+	enumCmd.Flags().BoolVar(&cfg.OnlyActive, "active", false, "Only show active subdomains (HTTP 2xx/3xx)")
+	enumCmd.Flags().StringVar(&cfg.StealthMode, "stealth", "", "Stealth mode: light, moderate, aggressive, paranoid")
+	enumCmd.Flags().StringVar(&cfg.Profile, "profile", "", "Apply named scan profile (bugbounty, pentest, asm-continuous, stealth-max, quick)")
+	enumCmd.Flags().StringVar(&cfg.Proxy, "proxy", "", "Route outbound HTTP through a proxy")
+	enumCmd.Flags().IntVarP(&cfg.Concurrency, "concurrency", "c", 1000, "Number of concurrent workers")
+	enumCmd.Flags().IntVarP(&cfg.Timeout, "timeout", "t", 5, "Timeout in seconds for probes")
+	enumCmd.Flags().StringVarP(&cfg.Resolvers, "resolvers", "r", "", "Custom resolvers (comma-separated)")
+	enumCmd.Flags().StringVarP(&cfg.Ports, "ports", "p", "", "Custom ports to scan (comma-separated)")
+	enumCmd.Flags().StringVarP(&cfg.Wordlist, "wordlist", "w", "", "Custom wordlist file path")
+	enumCmd.Flags().BoolVar(&cfg.Live, "live", false, "Stream colorized scan events live to terminal")
+	enumCmd.Flags().BoolVar(&cfg.Recursive, "recursive", false, "Enable recursive subdomain discovery with pattern learning")
+	enumCmd.Flags().IntVar(&cfg.RecursiveDepth, "recursive-depth", 3, "Maximum recursion depth (1-5)")
+	rootCmd.AddCommand(enumCmd)
+
 	if err := rootCmd.Execute(); err != nil {
 		os.Exit(1)
 	}
@@ -429,6 +592,21 @@ func runPipeline(cfg config.Config) {
 		return
 	}
 
+	// Set up JS cache for --save-state so JS file content is available
+	// for later god-eye analyze replays.
+	if cfg.SaveState != "" {
+		cacheDir := cfg.SaveState + ".js-cache"
+		if jsCache, err := scanner.NewJSCacheManager(cacheDir); err != nil {
+			fmt.Fprintf(os.Stderr, "%s js-cache: %v\n", output.Yellow("⚠"), err)
+		} else {
+			scanner.DefaultCache = jsCache
+			defer func() {
+				jsCache.Close()
+				scanner.CacheClosed = true
+			}()
+		}
+	}
+
 	p, err := pipeline.New(&cfg, pipeline.Options{})
 	if err != nil {
 		fmt.Println(output.Red("[-]"), err)
@@ -454,6 +632,16 @@ func runPipeline(cfg config.Config) {
 	if live != nil {
 		live.Close()
 	}
+
+	// Save scan state if requested
+	if cfg.SaveState != "" {
+		if err := scan.SaveScanState(cfg.SaveState, p.Store(), ctx); err != nil {
+			fmt.Fprintf(os.Stderr, "%s save-state: %v\n", output.Yellow("⚠"), err)
+		}
+	}
+
+	// Close JS cache if we opened one
+	scanner.CacheClosed = true
 }
 
 // runMonitor implements the asm-continuous mode: a single pipeline.Run

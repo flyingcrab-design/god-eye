@@ -127,6 +127,18 @@ func (*jsModule) Run(mctx module.Context) error {
 					FoundAt:  time.Now(),
 				})
 			}
+			// Store JS file metadata on the host if cache is active
+				if scanner.DefaultCache != nil {
+				cacheEntries := scanner.DefaultCache.Entries()
+				for _, jsf := range jsFiles {
+					if _, ok := cacheEntries[jsf]; ok {
+						h.JSFiles = append(h.JSFiles, store.JSEntry{
+							URL:  jsf,
+							Size: cacheEntries[jsf].Size,
+						})
+					}
+				}
+			}
 		})
 		for _, jsf := range jsFiles {
 			mctx.Bus.Publish(mctx.Ctx, eventbus.JSFileDiscovered{

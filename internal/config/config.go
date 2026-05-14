@@ -120,9 +120,20 @@ type Config struct {
 	//   https://host:port     - HTTPS CONNECT proxy
 	//   socks5://host:port    - SOCKS5 with local DNS
 	//   socks5h://host:port   - SOCKS5 with proxy-side DNS (Tor convention)
-	// Basic auth is honoured: http://user:pass@host.
+	// Basic auth is honoured: http://user:***@host.
 	// Empty = no proxy (direct).
 	Proxy string
+
+	// SaveState enables scan state persistence for later AI re-analysis.
+	// When set (via CLI flag), the in-memory store is saved to this path
+	// after the pipeline completes. JS file contents are cached alongside.
+	// Works on scan subcommand and root command.
+	SaveState string
+
+	// ReplayState loads a previously saved scan state file and runs AI
+	// analysis only, skipping all enumeration phases. Used by the analyze
+	// subcommand. The path is passed as a positional argument.
+	ReplayState string
 }
 
 // Stats holds scan statistics

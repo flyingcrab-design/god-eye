@@ -61,6 +61,9 @@ type Host struct {
 	DiscoveredVia []string // e.g. ["passive:crt.sh", "brute"]
 	FirstSeen     time.Time
 	LastUpdated   time.Time
+
+	// JS files discovered during analysis (URLs + optional cache paths)
+	JSFiles []JSEntry `json:"js_files,omitempty"`
 }
 
 // TLSFingerprint identifies a security appliance (firewall, VPN, load balancer)
@@ -125,6 +128,14 @@ type AIFinding struct {
 	OWASP       string
 	Confidence  float64
 	FoundAt     time.Time
+}
+
+// JSEntry records a JS file discovered during analysis.
+type JSEntry struct {
+	URL      string `json:"url"`
+	CacheDir string `json:"cache_dir,omitempty"`
+	Filename string `json:"filename,omitempty"`
+	Size     int    `json:"size,omitempty"`
 }
 
 // Takeover is a confirmed or candidate subdomain takeover.

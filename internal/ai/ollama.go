@@ -96,6 +96,14 @@ func (c *OllamaClient) IsAvailable() bool {
 	return resp.StatusCode == 200
 }
 
+// timeout returns c.Timeout when set (from --timeout flag), otherwise falls back to defaultSec.
+func (c *OllamaClient) timeout(defaultSec int) time.Duration {
+	if c.Timeout > 0 {
+		return c.Timeout
+	}
+	return time.Duration(defaultSec) * time.Second
+}
+
 // QuickTriage performs fast classification using lightweight model
 func (c *OllamaClient) QuickTriage(content, contextType string) (bool, string, error) {
 	prompt := fmt.Sprintf(`You are a security triage expert. Quickly classify if this %s contains security-relevant information.
@@ -110,7 +118,7 @@ Respond with ONLY:
 Be concise. One line response only.`, contextType, truncate(content, 2000))
 
 	start := time.Now()
-	response, err := c.query(c.FastModel, prompt, 10*time.Second)
+	response, err := c.query(c.FastModel, prompt, c.timeout(10))
 	if err != nil {
 		return false, "", err
 	}
@@ -167,7 +175,7 @@ INFO: <finding>
 Only list actual findings. Be concise and specific.`, truncate(code, 3000))
 
 	start := time.Now()
-	response, err := c.query(c.DeepModel, prompt, 30*time.Second)
+	response, err := c.query(c.DeepModel, prompt, c.timeout(30))
 	duration := time.Since(start)
 
 	if err != nil {
@@ -209,7 +217,7 @@ Identify:
 Format as: SEVERITY: finding`, subdomain, statusCode, strings.Join(headers, "\n"), truncate(body, 1000))
 
 	start := time.Now()
-	response, err := c.query(c.DeepModel, prompt, 20*time.Second)
+	response, err := c.query(c.DeepModel, prompt, c.timeout(20))
 	duration := time.Since(start)
 
 	if err != nil {
@@ -234,7 +242,7 @@ Identify:
 Format: SEVERITY: finding`, truncate(summary, 4000))
 
 	start := time.Now()
-	response, err := c.query(c.DeepModel, prompt, 30*time.Second)
+	response, err := c.query(c.DeepModel, prompt, c.timeout(30))
 	duration := time.Since(start)
 
 	if err != nil {
@@ -257,7 +265,7 @@ Write a 3-line summary:
 3. Top recommendation`,
 		stats["total"], stats["active"], stats["vulns"], stats["takeovers"], truncate(findings, 3000))
 
-	response, err := c.query(c.DeepModel, prompt, 45*time.Second)
+	response, err := c.query(c.DeepModel, prompt, c.timeout(45))
 	if err != nil {
 		return "", err
 	}
@@ -309,7 +317,7 @@ Input findings:
 
 Output only the REAL secrets in their original [Type] format, one per line. If none are real, output: NONE`, secretsList)
 
-	response, err := c.query(c.FastModel, prompt, 15*time.Second)
+	response, err := c.query(c.FastModel, prompt, c.timeout(15))
 	if err != nil {
 		// On error, return original list (fail open for security)
 		return potentialSecrets, nil
