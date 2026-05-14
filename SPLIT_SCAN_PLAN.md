@@ -609,6 +609,108 @@ Scaling tests (mtn.co.sz ~50 hosts, mtn.co.za ~772 hosts) require 30-60 min per 
 
 ---
 
+## Known Gaps & Proposed Fixes
+
+### Gap 1: Live Pipeline AI Produces 0 Findings (Pre-Existing F0.7 Issue)
+
+**Root cause:** The AI module (`internal/modules/ai/ai.go`) runs in `PhaseAnalysis` — the **same phase** as tech fingerprinting and HTTP probing. A startup drain reads pre-existing hosts from the store, but the store is empty when AI starts because the other modules haven't populated it yet. The 1.5s event drain window at the end should catch late events but doesn't reliably trigger analysis.
+
+**Fix:** Move the AI module to `PhaseReporting` — one line change in ai.go:
+```go
+func (*aiModule) Phase() module.Phase { return module.PhaseReporting }
+```
+This guarantees all discovery and enrichment modules finish before AI starts. After the fix, `god-eye -d X --enable-ai --pipeline` should produce findings matching what `god-eye enum + analyze` produces.
+
+| Approach | Effort | Certainty |
+|----------|:------:|:---------:|
+| Move AI to PhaseReporting | **~30 min** | High — simplest, guaranteed ordering |
+| Increase drain window 1.5s→10s | **~5 min** | Low — flaky, just a bandaid |
+| Scrap event routing, use replay approach | **~2 hrs** | High — proven in replay.go, rewrite module to iterate store directly |
+
+**Status: 🔴 To Do**
+
+---
+
+### Gap 2: JS Cache Not Designed for Thousands of Hosts
+
+**Scalability problem:** The `JSCacheManager.Save()` method holds a write lock (`sync.RWMutex`) while performing disk I/O (`os.MkdirAll` + `os.WriteFile`). On large domains:
+
+| Metric | mtn.co.sz (~50 hosts) | mtn.co.za (~772 hosts) | Large target (~5,000 hosts) |
+|--------|:---------------------:|:----------------------:|:--------------------------:|
+| JS files | ~500 | ~7,720 | ~50,000 |
+| Disk writes | ~500 | ~7,720 | ~50,000 |
+| Mutex queue time | ~5ms | ~77s | **~8 min** |
+| Disk space | ~25 MB | ~386 MB | ~2.5 GB |
+
+With 50+ concurrent HTTP goroutines all calling `Save()` simultaneously, they queue on the mutex. Each `Save()` takes 1-10ms (mkdir + write file + update map). At 50,000 files the mutex wait alone could add ~8 minutes of wall time.
+
+**Proposed scalable solution — Channel-based writer:**
+
+Replace the mutex-protected direct I/O with a buffered channel + dedicated writer goroutine:
+
+```
+HTTP goroutine 1 ──┐
+HTTP goroutine 2 ──┼──→ buffered chan (10,000) ──→ writer goroutine ──→ disk
+HTTP goroutine 3 ──┘
+```
+
+```go
+type JSCacheManager struct {
+    RootPath string
+    writes   chan writeJob    // buffered channel
+    done     chan struct{}
+    entries  map[string]JSCacheEntry  // only accessed by writer goroutine
+}
+
+type writeJob struct {
+    URL      string
+    Hostname string
+    Content  []byte
+    Result   chan<- writeResult
+}
+
+func (m *JSCacheManager) Save(url, hostname string, content []byte) error {
+    result := make(chan writeResult, 1)
+    m.writes <- writeJob{url, hostname, content, result}
+    r := <-result
+    return r.err
+}
+```
+
+**Benefits:**
+- HTTP goroutines never block on disk I/O — they queue work and continue
+- Single writer goroutine means no mutex needed for the entries map
+- Write ordering is deterministic (FIFO channel)
+- `Close()` drains the channel, waits for all writes to complete, then writes index.json
+- Buffer size of 10,000 means HTTP goroutines almost never block (peak burst handled)
+
+**Downside:** `Save()` now has latency (enqueue + wait for result). Each call blocks until the writer processes it. For the non-blocking variant, `Save()` could return immediately and the caller checks `Wait()` at the end — but this changes the existing API contract.
+
+**Effort:** ~1-2 hours to implement + update tests.
+
+**Status: 🔴 To Do — will be implemented after Gap 1**
+
+---
+
+### Gap 3: Source Uncommitted to Upstream
+
+Our `feat/enum-analyze-workflow` branch is local-only. Our changes touch 11 files (5 new, 6 modified). If the upstream repo moves or the working tree is corrupted, everything is lost.
+
+**To upstream:** Clean → squash → PR to Vyntral/god-eye. 
+**Effort:** ~1-2 hours for cleanup + PR.
+
+**Status: 🟡 On hold — user decision needed on OSS contribution**
+
+---
+
+### Gap 4: Legacy Scanner Timeouts on This Machine
+
+Pre-existing issue unrelated to our changes. The legacy path (`scanner.Run()`) times out on this machine for unknown reasons (likely macOS TCP `SYN_SENT` hangs on non-responsive hosts). The parity tool at `tools/parity/` confirms both paths work on other targets. Our path forward is pipeline-based (`enum`, `--save-state`, `--pipeline`), so this gap is not a priority.
+
+**Status: 🟢 Will not fix — pipeline is our primary path**
+
+---
+
 ### Test Infrastructure
 
 | Test Type | Run Time | Dependencies | Automation |

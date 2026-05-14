@@ -441,36 +441,42 @@ func parseFindings(response, findingType, model string, duration time.Duration) 
 			continue
 		}
 
+		// Normalize: strip leading markdown bold/whitespace for severity prefix detection
+		// e.g., "**LOW: finding**" → "LOW: finding**"
+		normalized := strings.TrimLeft(line, "* ")
+		normUpper := strings.ToUpper(normalized)
+
 		// Parse severity-prefixed findings
-		upper := strings.ToUpper(line)
-		if strings.HasPrefix(upper, "CRITICAL:") {
+		if strings.HasPrefix(normUpper, "CRITICAL:") {
 			result.Severity = "critical"
-			result.Findings = append(result.Findings, strings.TrimPrefix(line, "CRITICAL:"))
-		} else if strings.HasPrefix(upper, "HIGH:") {
+			result.Findings = append(result.Findings, strings.TrimSpace(strings.TrimPrefix(normalized, "CRITICAL:")))
+		} else if strings.HasPrefix(normUpper, "HIGH:") {
 			if result.Severity != "critical" {
 				result.Severity = "high"
 			}
-			result.Findings = append(result.Findings, strings.TrimPrefix(line, "HIGH:"))
-		} else if strings.HasPrefix(upper, "MEDIUM:") {
+			result.Findings = append(result.Findings, strings.TrimSpace(strings.TrimPrefix(normalized, "HIGH:")))
+		} else if strings.HasPrefix(normUpper, "MEDIUM:") {
 			if result.Severity != "critical" && result.Severity != "high" {
 				result.Severity = "medium"
 			}
-			result.Findings = append(result.Findings, strings.TrimPrefix(line, "MEDIUM:"))
-		} else if strings.HasPrefix(upper, "LOW:") {
+			result.Findings = append(result.Findings, strings.TrimSpace(strings.TrimPrefix(normalized, "MEDIUM:")))
+		} else if strings.HasPrefix(normUpper, "LOW:") {
 			if result.Severity == "info" {
 				result.Severity = "low"
 			}
-			result.Findings = append(result.Findings, strings.TrimPrefix(line, "LOW:"))
-		} else if strings.HasPrefix(upper, "INFO:") {
-			result.Findings = append(result.Findings, strings.TrimPrefix(line, "INFO:"))
+			result.Findings = append(result.Findings, strings.TrimSpace(strings.TrimPrefix(normalized, "LOW:")))
+		} else if strings.HasPrefix(normUpper, "INFO:") {
+			result.Findings = append(result.Findings, strings.TrimSpace(strings.TrimPrefix(normalized, "INFO:")))
 		} else if len(line) > 0 && !strings.HasPrefix(line, "#") {
-			// Non-prefixed findings
+			// Non-prefixed findings — use original line (preserves markdown context)
 			result.Findings = append(result.Findings, line)
 		}
 	}
 
 	// Clean up findings
 	for i := range result.Findings {
+		result.Findings[i] = strings.TrimSpace(result.Findings[i])
+		result.Findings[i] = strings.Trim(result.Findings[i], "* ")
 		result.Findings[i] = strings.TrimSpace(result.Findings[i])
 	}
 
