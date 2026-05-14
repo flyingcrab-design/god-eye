@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -418,6 +420,34 @@ Examples:
 			}
 			fmt.Fprintf(os.Stderr, "\n%s Analysis complete: %d hosts, %d CVEs, %d secrets, %d AI findings\n",
 				output.Green("✓"), len(hosts), totalCVEs, totalSecrets, totalAIFindings)
+
+			// Serialize results to JSON if --json or -o is set
+			if analyzeCfg.JSONOutput || analyzeCfg.OutputFile != "" {
+				jsCachePath := analyzeCfg.StatePath + ".js-cache"
+				snap, err := store.SnapshotFromStore(st, ctx, jsCachePath)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "%s serialize: %v\n", output.Yellow("⚠"), err)
+				} else {
+					data, err := json.MarshalIndent(snap, "", "  ")
+					if err != nil {
+						fmt.Fprintf(os.Stderr, "%s marshal: %v\n", output.Yellow("⚠"), err)
+					} else {
+						if analyzeCfg.JSONOutput {
+							fmt.Print(string(data))
+						}
+						if analyzeCfg.OutputFile != "" {
+							dir := filepath.Dir(analyzeCfg.OutputFile)
+							if err := os.MkdirAll(dir, 0755); err != nil {
+								fmt.Fprintf(os.Stderr, "%s output dir: %v\n", output.Yellow("⚠"), err)
+							} else if err := os.WriteFile(analyzeCfg.OutputFile, data, 0644); err != nil {
+								fmt.Fprintf(os.Stderr, "%s write output: %v\n", output.Yellow("⚠"), err)
+							} else {
+								fmt.Fprintf(os.Stderr, "%s Results written to %s\n", output.Green("✓"), analyzeCfg.OutputFile)
+							}
+						}
+					}
+				}
+			}
 		},
 	}
 	analyzeCmd.Flags().StringArrayVar(&deepModels, "deep", nil, "Deep analysis model (Ollama tag). Repeatable for comparison.")
