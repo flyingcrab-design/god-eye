@@ -168,7 +168,7 @@ Examples:
 				fmt.Println()
 			}
 
-			if cfg.UsePipeline {
+			if cfg.UsePipeline || cfg.SaveState != "" {
 				runPipeline(cfg)
 				return
 			}
